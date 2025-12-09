@@ -1,0 +1,8 @@
+# 忽略虛擬環境資料夾
+.venv/
+
+# 忽略 Python 編譯後的檔案
+__pycache__/
+
+# 忽略日誌檔案
+.RATING_SYSTEM_GUIDE.md

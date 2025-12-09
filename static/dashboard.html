@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>工作平台 - 控制台</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-image: url('./img/pepe_wallpaper.jpg');background-size: cover; /* or 'contain', '100% 100%', etc. */; }
+        .nav-tabs .nav-link.active { font-weight: bold; color: #0d6efd; }
+        .card { margin-bottom: 20px; border: none; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .status-open { color: green; }
+        .status-in_progress { color: orange; font-weight: bold; }
+        .status-reviewing { color: purple; font-weight: bold; }
+        .status-completed { color: blue; }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
+        <div class="container">
+            <a class="navbar-brand" href="#">🚀 工作委託平台</a>
+            <div class="d-flex align-items-center">
+                <span class="text-light me-3" id="welcome-msg"></span>
+                <button onclick="logout()" class="btn btn-outline-light btn-sm">登出</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <ul class="nav nav-tabs mb-4" id="myTab" role="tablist">
+            <li class="nav-item">
+                <button class="nav-link active" id="market-tab" data-bs-toggle="tab" data-bs-target="#market" type="button">🔍 接案大廳</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" id="client-tab" data-bs-toggle="tab" data-bs-target="#client" type="button">👔 我是委託人 (發案)</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link" id="freelancer-tab" data-bs-toggle="tab" data-bs-target="#freelancer" type="button">💻 我是接案人 (工作)</button>
+            </li>
+        </ul>
+
+        <div class="tab-content" id="myTabContent">
+            
+            <div class="tab-pane fade show active" id="market">
+                <h4>最新專案需求</h4>
+                <div id="market-list" class="row">
+                    </div>
+            </div>
+
+            <div class="tab-pane fade" id="client">
+                <div class="card p-3 bg-white">
+                    <h5>➕ 發布新專案</h5>
+                    <div class="row g-2">
+                        <div class="col-md-4"><input type="text" id="new-title" class="form-control" placeholder="專案標題"></div>
+                        <div class="col-md-4"><input type="number" id="new-budget" class="form-control" placeholder="預算 ($)"></div>
+                        <div class="col-md-12"><textarea id="new-desc" class="form-control" placeholder="需求描述..."></textarea></div>
+                        <div class="col-12"><button onclick="createProject()" class="btn btn-success">發布專案</button></div>
+                    </div>
+                </div>
+                <hr>
+                <h4>我發布的專案</h4>
+                <div id="my-projects-list"></div>
+            </div>
+
+            <div class="tab-pane fade" id="freelancer">
+                <h4>我的工作與提案</h4>
+                <div id="my-proposals-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+    <script>
+        const API_URL = "http://127.0.0.1:8000";
+        const token = localStorage.getItem('token');
+        const username = localStorage.getItem('username');
+
+        // 1. 檢查登入狀態
+        if (!token) {
+            alert("請先登入！");
+            window.location.href = "/static/index.html";
+        }
+        document.getElementById('welcome-msg').innerText = `你好, ${username}`;
+
+        // 登出
+        function logout() {
+            localStorage.removeItem('token');
+            window.location.href = "/static/index.html";
+        }
+
+        // 通用 Fetch 設定 (自動帶入 Token)
+        async function authFetch(url, options = {}) {
+            if (!options.headers) options.headers = {};
+            options.headers['Authorization'] = `Bearer ${token}`;
+            return fetch(url, options);
+        }
+
+        // --- 載入資料邏輯 ---
+
+        // 初始化
+        loadMarket();
+        loadMyProjects();
+        loadMyProposals();
+
+        // A. [大廳] 載入所有專案
+        async function loadMarket() {
+            const res = await authFetch(`${API_URL}/projects/?status=open`);    
+            const projects = await res.json();
+            const container = document.getElementById('market-list');
+            container.innerHTML = "";
+
+            projects.forEach(p => {
+                // 狀態如果是 open 才顯示接案按鈕
+                let actionBtn = "";
+                if (p.status === 'open') {
+                    actionBtn = `<button onclick="applyProject(${p.id})" class="btn btn-primary btn-sm">我要接案</button>`;
+                } else {
+                    actionBtn = `<span class="badge bg-secondary">已截止</span>`;
+                }
+
+                container.innerHTML += `
+                    <div class="col-md-6">
+                        <div class="card p-3">
+                            <h5>${p.title} <span class="badge bg-info text-dark">$${p.budget}</span></h5>
+                            <p>${p.description}</p>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <small>狀態: ${p.status}</small>
+                                ${actionBtn}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        // B. [接案] 提出申請
+        async function applyProject(projectId) {
+            const price = prompt("請輸入你的報價：");
+            if (!price) return;
+            const message = prompt("請輸入簡單的提案訊息：", "我很有興趣！");
+            
+            const res = await authFetch(`${API_URL}/projects/${projectId}/proposals/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ price_quote: parseFloat(price), message: message })
+            });
+
+            if (res.ok) {
+                alert("提案成功！請到「我是接案人」分頁查看");
+                loadMyProposals(); // 重新整理接案列表
+            } else {
+                const err = await res.json();
+                alert("失敗: " + err.detail);
+            }
+        }
+
+        // C. [委託人] 發布專案
+        async function createProject() {
+            const title = document.getElementById('new-title').value;
+            const budget = document.getElementById('new-budget').value;
+            const desc = document.getElementById('new-desc').value;
+
+            const res = await authFetch(`${API_URL}/projects/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title, description: desc, budget: parseFloat(budget) })
+            });
+
+            if (res.ok) {
+                alert("專案發布成功！");
+                loadMyProjects();
+                loadMarket();
+                // 清空欄位
+                document.getElementById('new-title').value = "";
+            }
+        }
+
+        // D. [委託人] 載入我發的案子 + 審核邏輯
+        async function loadMyProjects() {
+            const res = await authFetch(`${API_URL}/my/projects`);
+            const projects = await res.json();
+            const container = document.getElementById('my-projects-list');
+            container.innerHTML = "";
+
+            for (const p of projects) {
+                let extraHtml = "";
+                
+                // 如果還在 Open，顯示查看提案按鈕
+                if (p.status === 'open') {
+                    extraHtml = `<button onclick="viewProposals(${p.id})" class="btn btn-outline-primary btn-sm mt-2">查看提案</button>
+                                 <div id="proposals-${p.id}" class="mt-2"></div>`;
+                } 
+                // 如果是 Reviewing，顯示下載與審核按鈕
+                else if (p.status === 'reviewing') {
+                    // 處理檔案路徑：把 uploads\xxx 轉成 /uploads/xxx
+                    // 注意：Windows 路徑是反斜線，Linux 是斜線，這裡簡單處理
+                    let filePath = p.closing_file.replace(/\\/g, "/"); 
+                    
+                    extraHtml = `
+                        <div class="alert alert-warning mt-2">
+                            <strong>🔔 專案待審核！</strong><br>
+                            接案人已上傳檔案：<a href="/${filePath}" target="_blank">下載查看</a>
+                            <div class="mt-2">
+                                <button onclick="reviewProject(${p.id}, 'accept')" class="btn btn-success btn-sm">✅ 驗收通過 (結案)</button>
+                                <button onclick="reviewProject(${p.id}, 'reject')" class="btn btn-danger btn-sm">❌ 退件重做</button>
+                            </div>
+                        </div>
+                    `;
+                }
+                // 如果已完成，顯示評價表單
+                else if (p.status === 'completed') {
+                    extraHtml = `
+                        <div class="alert alert-success mt-2">
+                            <strong>✅ 專案已結案</strong>
+                            <div class="mt-2" id="rating-form-${p.id}"></div>
+                        </div>
+                    `;
+                }
+
+                container.innerHTML += `
+                    <div class="card p-3 border-start border-4 border-primary">
+                        <h5>${p.title} (狀態: <span class="status-${p.status}">${p.status}</span>)</h5>
+                        <p class="mb-1">${p.description}</p>
+                        ${extraHtml}
+                    </div>
+                `;
+            }
+            
+            // 為已完成的專案加載評價表單
+            projects.forEach(p => {
+                if (p.status === 'completed') {
+                    loadClientRatingForm(p.id);
+                }
+            });
+        }
+
+        // E. [委託人] 查看某案子的提案
+        async function viewProposals(projectId) {
+            const res = await authFetch(`${API_URL}/projects/${projectId}/proposals`);
+            const proposals = await res.json();
+            const div = document.getElementById(`proposals-${projectId}`);
+            
+            if (proposals.length === 0) {
+                div.innerHTML = "<small class='text-muted'>目前還沒有人應徵...</small>";
+                return;
+            }
+
+            let html = "<ul class='list-group'>";
+            proposals.forEach(prop => {
+                // 使用 prop.id 來確保每個提案有唯一的 ID
+                html += `
+                    <li class='list-group-item'>
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <strong>報價: $${prop.price_quote}</strong><br> 
+                                <small>${prop.message}</small><br>
+                                <div id="freelancer-rating-${prop.id}"></div>
+                            </div>
+                            <button onclick="acceptProposal(${prop.id})" class="btn btn-sm btn-primary">接受提案</button>
+                        </div>
+                    </li>
+                `;
+            });
+            html += "</ul>";
+            div.innerHTML = html;
+            
+            // 加載每個提案人的評價
+            proposals.forEach(prop => {
+                loadFreelancerRating(prop.freelancer_id, prop.id);
+            });
+        }
+        
+        // 加載接案人評價
+        async function loadFreelancerRating(freelancerId, proposalId) {
+            const res = await authFetch(`${API_URL}/freelancers/${freelancerId}/rating`);
+            const ratingData = await res.json();
+            const container = document.getElementById(`freelancer-rating-${proposalId}`);
+            
+            if (!container) return; // 防止 container 不存在的情況
+            
+            if (ratingData.total_ratings === 0) {
+                container.innerHTML = "<small class='text-muted'>此接案人暫無評價</small>";
+                return;
+            }
+            
+            let ratingHtml = `<small class="text-success">
+                ⭐ 平均評分: ${ratingData.average_overall}/5.0<br>
+                <span style="font-size: 0.85em;">產出品質: ${ratingData.average_quality} | 執行效率: ${ratingData.average_efficiency} | 合作態度: ${ratingData.average_attitude}</span>
+            </small>`;
+            
+            if (ratingData.comments.length > 0) {
+                ratingHtml += `<br><small class="text-muted">評論: "${ratingData.comments[0].comment}"</small>`;
+            }
+            
+            container.innerHTML = ratingHtml;
+        }
+
+        // F. [委託人] 接受提案
+        async function acceptProposal(proposalId) {
+            if(!confirm("確定要將案子交給這位嗎？")) return;
+            
+            const res = await authFetch(`${API_URL}/proposals/${proposalId}/accept`, { method: 'PUT' });
+            if (res.ok) {
+                alert("已接受提案！專案進入進行中狀態。");
+                loadMyProjects();
+            }
+        }
+
+        // G. [委託人] 審核結案
+        async function reviewProject(projectId, decision) {
+                    const res = await authFetch(`${API_URL}/projects/${projectId}/review?decision=${decision}`, { method: 'POST' });
+                    if (res.ok) {
+                        alert(decision === 'accept' ? "已結案！" : "已退件！");
+                        loadMyProjects();
+                    }
+                }
+
+        // H. [接案人] 載入我的提案
+        async function loadMyProposals() {
+            const res = await authFetch(`${API_URL}/my/proposals`);
+            const props = await res.json();
+            const container = document.getElementById('my-proposals-list');
+            container.innerHTML = "";
+
+            props.forEach(prop => {
+                let statusBadge = "";
+                let cardBorderClass = "";
+
+                // --- 🔥 修正後的邏輯 ---
+                if (prop.is_accepted) {
+                    // 情況 1: 我得標了
+                    statusBadge = `<span class="badge bg-success">🎉 已得標</span>`;
+                    cardBorderClass = "border-success border-start border-4";
+                } else if (prop.project_status === 'open') {
+                    // 情況 2: 我沒得標，但專案還在徵人中
+                    statusBadge = `<span class="badge bg-warning text-dark">⏳ 等待中</span>`;
+                    cardBorderClass = "border-warning border-start border-4";
+                } else {
+                    // 情況 3: 我沒得標，且專案已經變成 in_progress 或 completed (代表別人得標了)
+                    statusBadge = `<span class="badge bg-secondary">❌ 未獲選</span>`;
+                    cardBorderClass = "border-secondary border-start border-4";
+                }
+                // ---------------------
+                
+                let uploadSection = "";
+                // 只有「已得標」且「專案還沒完全結案(completed)」時，才顯示上傳區塊
+                // 這裡判斷：如果是 reviewing (審核中) 也可以繼續上傳修正
+                if (prop.is_accepted && prop.project_status !== 'completed') {
+                    uploadSection = `
+                        <div class="mt-2 border-top pt-2">
+                            <label class="form-label text-primary">📤 上傳/更新 結案檔案</label>
+                            <div class="input-group">
+                                <input type="file" class="form-control" id="file-${prop.project_id}">
+                                <button onclick="submitWork(${prop.project_id})" class="btn btn-primary">提交驗收</button>
+                            </div>
+                            <small class="text-muted">提交後將進入審核狀態。</small>
+                        </div>
+                    `;
+                } else if (prop.is_accepted && prop.project_status === 'completed') {
+                    uploadSection = `
+                        <div class="mt-2 text-success">✅ 此專案已順利結案！</div>
+                        <div id="freelancer-rating-form-${prop.project_id}"></div>
+                    `;
+                }
+
+                // 顯示卡片 (稍微美化了一下，加入了專案標題)
+                container.innerHTML += `
+                    <div class="card p-3 ${cardBorderClass}">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <h5 class="mb-0">${prop.project_title}</h5>
+                            ${statusBadge}
+                        </div>
+                        <hr class="my-2">
+                        <div class="d-flex justify-content-between">
+                            <small class="text-muted">專案 ID: ${prop.project_id}</small>
+                            <strong>我的報價: $${prop.price_quote}</strong>
+                        </div>
+                        <div id="client-rating-display-${prop.project_id}"></div>
+                        ${uploadSection}
+                    </div>
+                `;
+            });
+            
+            // 為已完成的專案加載委託人評價信息和評價表單
+            props.forEach(prop => {
+                if (prop.is_accepted && prop.project_status === 'completed') {
+                    loadClientRatingDisplay(prop.project_id);
+                    loadFreelancerRatingForm(prop.project_id);
+                }
+            });
+        }
+        
+        // 顯示委託人的評價
+        async function loadClientRatingDisplay(projectId) {
+            const res = await authFetch(`${API_URL}/projects/${projectId}/proposals`);
+            const proposals = await res.json();
+            const accepted = proposals.find(p => p.is_accepted);
+            
+            if (!accepted) return;
+            
+            const clientId = accepted.freelancer_id; // 這個在 proposals 端點需要調整來取得 owner_id
+            // 暫時使用簡化方式：透過專案獲取委託人資訊
+            const projectRes = await authFetch(`${API_URL}/projects/`);
+            const allProjects = await projectRes.json();
+            const project = allProjects.find(p => p.id === projectId);
+            
+            if (project) {
+                const ratingRes = await authFetch(`${API_URL}/clients/${project.owner_id}/rating`);
+                const ratingData = await ratingRes.json();
+                
+                const container = document.getElementById(`client-rating-display-${projectId}`);
+                
+                if (ratingData.total_ratings === 0) {
+                    container.innerHTML = "<small class='text-muted'>此委託人暫無評價</small>";
+                    return;
+                }
+                
+                let ratingHtml = `<div class="mt-2 p-2 bg-light rounded"><small class="text-info">
+                    <strong>委託人評價:</strong> ⭐ ${ratingData.average_overall}/5.0<br>
+                    <span style="font-size: 0.85em;">需求合理性: ${ratingData.average_requirement_clarity} | 驗收難度: ${ratingData.average_acceptance_difficulty} | 合作態度: ${ratingData.average_attitude}</span>`;
+                
+                if (ratingData.comments.length > 0) {
+                    ratingHtml += `<br><em>"${ratingData.comments[0].comment}"</em>`;
+                }
+                
+                ratingHtml += `</small></div>`;
+                container.innerHTML = ratingHtml;
+            }
+        }        // I. [接案人] 上傳檔案
+        async function submitWork(projectId) {
+            const fileInput = document.getElementById(`file-${projectId}`);
+            if (fileInput.files.length === 0) {
+                alert("請選擇檔案");
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append("file", fileInput.files[0]);
+
+            const res = await authFetch(`${API_URL}/projects/${projectId}/submit`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }, // FormData 不需要設 Content-Type，瀏覽器會自動處理
+                body: formData
+            });
+
+            if (res.ok) {
+                alert("檔案上傳成功！請等待委託人審核。");
+                loadMyProposals();
+            } else {
+                alert("上傳失敗");
+            }
+        }
+
+        // J. [委託人] 加載評價表單 (評價接案人)
+        async function loadClientRatingForm(projectId) {
+            const container = document.getElementById(`rating-form-${projectId}`);
+            
+            // 檢查是否已評價過
+            const res = await authFetch(`${API_URL}/projects/${projectId}/proposals`);
+            const proposals = await res.json();
+            const accepted = proposals.find(p => p.is_accepted);
+            
+            if (!accepted) return;
+            
+            // 檢查當前用戶是否已評價過
+            try {
+                const checkRes = await authFetch(`${API_URL}/projects/${projectId}/check-freelancer-rating`);
+                const checkData = await checkRes.json();
+                
+                if (checkData.has_rated) {
+                    container.innerHTML = `<div class="alert alert-info mt-2">
+                        <small>✅ 您已評價此接案人，感謝您的反饋！</small>
+                    </div>`;
+                    return;
+                }
+            } catch (e) {
+                // 如果出錯，繼續顯示表單
+                console.log("評價檢查出錯，將顯示表單");
+            }
+            
+            const freelancerId = accepted.freelancer_id;
+            
+            container.innerHTML = `
+                <div class="mt-3 p-3 border rounded bg-light">
+                    <h6>評價接案人</h6>
+                    <form onsubmit="submitFreelancerRating(event, ${projectId})">
+                        <div class="mb-2">
+                            <label>產出品質 (1-5星)</label>
+                            <input type="number" min="1" max="5" id="quality-${projectId}" class="form-control" required>
+                        </div>
+                        <div class="mb-2">
+                            <label>執行效率 (1-5星)</label>
+                            <input type="number" min="1" max="5" id="efficiency-${projectId}" class="form-control" required>
+                        </div>
+                        <div class="mb-2">
+                            <label>合作態度 (1-5星)</label>
+                            <input type="number" min="1" max="5" id="attitude-${projectId}" class="form-control" required>
+                        </div>
+                        <div class="mb-2">
+                            <label>質性評論</label>
+                            <textarea id="comment-${projectId}" class="form-control" placeholder="請輸入您的評論..." required></textarea>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm">提交評價</button>
+                    </form>
+                </div>
+            `;
+        }
+        
+        // 提交接案人評價
+        async function submitFreelancerRating(event, projectId) {
+            event.preventDefault();
+            
+            const quality = parseInt(document.getElementById(`quality-${projectId}`).value);
+            const efficiency = parseInt(document.getElementById(`efficiency-${projectId}`).value);
+            const attitude = parseInt(document.getElementById(`attitude-${projectId}`).value);
+            const comment = document.getElementById(`comment-${projectId}`).value;
+            
+            const res = await authFetch(`${API_URL}/projects/${projectId}/rate-freelancer`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    quality_rating: quality,
+                    efficiency_rating: efficiency,
+                    attitude_rating: attitude,
+                    comment: comment
+                })
+            });
+            
+            if (res.ok) {
+                alert("評價已提交！");
+                loadMyProjects();
+            } else {
+                const err = await res.json();
+                alert("提交失敗: " + err.detail);
+            }
+        }
+        
+        // K. [接案人] 加載評價表單 (評價委託人)
+        async function loadFreelancerRatingForm(projectId) {
+            const container = document.getElementById(`freelancer-rating-form-${projectId}`);
+            
+            // 檢查當前用戶是否已評價過
+            try {
+                const checkRes = await authFetch(`${API_URL}/projects/${projectId}/check-client-rating`);
+                const checkData = await checkRes.json();
+                
+                if (checkData.has_rated) {
+                    container.innerHTML = `<div class="alert alert-info mt-2">
+                        <small>✅ 您已評價此委託人，感謝您的反饋！</small>
+                    </div>`;
+                    return;
+                }
+            } catch (e) {
+                // 如果出錯，繼續顯示表單
+                console.log("評價檢查出錯，將顯示表單");
+            }
+            
+            container.innerHTML = `
+                <div class="mt-3 p-3 border rounded bg-light">
+                    <h6>評價委託人</h6>
+                    <form onsubmit="submitClientRating(event, ${projectId})">
+                        <div class="mb-2">
+                            <label>需求合理性 (1-5星)</label>
+                            <input type="number" min="1" max="5" id="clarity-${projectId}" class="form-control" required>
+                        </div>
+                        <div class="mb-2">
+                            <label>驗收難度 (1-5星)</label>
+                            <input type="number" min="1" max="5" id="difficulty-${projectId}" class="form-control" required>
+                        </div>
+                        <div class="mb-2">
+                            <label>合作態度 (1-5星)</label>
+                            <input type="number" min="1" max="5" id="client-attitude-${projectId}" class="form-control" required>
+                        </div>
+                        <div class="mb-2">
+                            <label>質性評論</label>
+                            <textarea id="client-comment-${projectId}" class="form-control" placeholder="請輸入您的評論..." required></textarea>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm">提交評價</button>
+                    </form>
+                </div>
+            `;
+        }
+        
+        // 提交委託人評價
+        async function submitClientRating(event, projectId) {
+            event.preventDefault();
+            
+            const clarity = parseInt(document.getElementById(`clarity-${projectId}`).value);
+            const difficulty = parseInt(document.getElementById(`difficulty-${projectId}`).value);
+            const attitude = parseInt(document.getElementById(`client-attitude-${projectId}`).value);
+            const comment = document.getElementById(`client-comment-${projectId}`).value;
+            
+            const res = await authFetch(`${API_URL}/projects/${projectId}/rate-client`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    requirement_clarity_rating: clarity,
+                    acceptance_difficulty_rating: difficulty,
+                    attitude_rating: attitude,
+                    comment: comment
+                })
+            });
+            
+            if (res.ok) {
+                alert("評價已提交！");
+                loadMyProposals();
+            } else {
+                const err = await res.json();
+                alert("提交失敗: " + err.detail);
+            }
+        }
+
+    </script>
+</body>
+</html>
